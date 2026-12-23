@@ -26,63 +26,10 @@ import {
   TriangleAlert,
   X,
 } from "lucide-react";
+import { analyzePublicRepository, explainBrowserFinding } from "./staticAnalysis";
+import type { AnalysisResult, Explanation, Finding, RecentAnalysis, Severity } from "./types";
 
-const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:8000";
-
-type Severity = "Critical" | "High" | "Medium" | "Low" | "Informational";
 type Page = "Overview" | "Findings" | "Repository";
-
-interface Finding {
-  file_path: string;
-  title: string;
-  description: string;
-  severity: Severity;
-  line_number: number | null;
-  tool: string;
-  suggested_fix: string | null;
-  code_snippet: string | null;
-}
-
-interface AnalysisResult {
-  status: string;
-  repository: {
-    name: string;
-    url: string;
-    description: string | null;
-    default_branch: string | null;
-    stars: number;
-  };
-  languages: string[];
-  files_analyzed: string[];
-  total_files_analyzed: number;
-  findings: Finding[];
-  summary: {
-    total: number;
-    critical: number;
-    high: number;
-    medium: number;
-    low: number;
-    informational: number;
-  };
-  warnings: string[];
-}
-
-interface RecentAnalysis {
-  name: string;
-  url: string;
-  total: number;
-  createdAt: string;
-}
-
-interface Explanation {
-  provider: "openai" | "static";
-  available: boolean;
-  explanation: string;
-  impact: string;
-  suggested_fix: string | null;
-  code_snippet: string | null;
-  unavailable_reason?: string;
-}
 
 const severityOrder: Severity[] = ["Critical", "High", "Medium", "Low", "Informational"];
 const severityClasses: Record<Severity, string> = {
@@ -114,7 +61,6 @@ function App() {
   const [toolFilter, setToolFilter] = useState("All analyzers");
   const [expandedFinding, setExpandedFinding] = useState<string | null>(null);
   const [explanations, setExplanations] = useState<Record<string, Explanation>>({});
-  const [explainingFinding, setExplainingFinding] = useState<string | null>(null);
 
   useEffect(() => {
     localStorage.setItem("ai-reviewer-recent", JSON.stringify(recentAnalyses));
@@ -146,14 +92,7 @@ function App() {
     setIsAnalyzing(true);
 
     try {
-      const response = await fetch(`${API_URL}/analyze/repository`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ repository_url: repositoryUrl.trim() }),
-      });
-      const payload = (await response.json()) as AnalysisResult & { detail?: string };
-      if (!response.ok) throw new Error(payload.detail ?? "Repository analysis failed.");
-
+      const payload = await analyzePublicRepository(repositoryUrl);
       setAnalysis(payload);
       setRecentAnalyses((current) =>
         [
@@ -168,49 +107,23 @@ function App() {
       );
     } catch (caught) {
       setError(
-        caught instanceof Error
-          ? caught.message
-          : "Could not reach the reviewer API. Confirm the backend is running.",
+        caught instanceof Error ? caught.message : "Repository analysis failed.",
       );
     } finally {
       setIsAnalyzing(false);
     }
   }
 
-  async function explainFinding(finding: Finding, key: string) {
+  function explainFinding(finding: Finding, key: string) {
     if (explanations[key]) {
       setExpandedFinding((current) => (current === key ? null : key));
       return;
     }
-    setExplainingFinding(key);
     setExpandedFinding(key);
-    try {
-      const response = await fetch(`${API_URL}/explain`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ finding }),
-      });
-      const explanation = (await response.json()) as Explanation & { detail?: string };
-      if (!response.ok) throw new Error(explanation.detail ?? "Explanation request failed.");
-      setExplanations((current) => ({ ...current, [key]: explanation }));
-    } catch (caught) {
-      setExplanations((current) => ({
-        ...current,
-        [key]: {
-          provider: "static",
-          available: false,
-          explanation:
-            caught instanceof Error
-              ? caught.message
-              : "Could not load an explanation. The original static finding is still available.",
-          impact: finding.description,
-          suggested_fix: finding.suggested_fix,
-          code_snippet: null,
-        },
-      }));
-    } finally {
-      setExplainingFinding(null);
-    }
+    setExplanations((current) => ({
+      ...current,
+      [key]: explainBrowserFinding(finding),
+    }));
   }
 
   const navigation: { name: Page; icon: typeof Gauge }[] = [
@@ -231,8 +144,8 @@ function App() {
         <div className="workspace-switcher">
           <div className="workspace-avatar">A</div>
           <div className="workspace-copy">
-            <strong>Personal workspace</strong>
-            <span>Free plan</span>
+            <strong>Public repositories</strong>
+            <span>No sign-in required</span>
           </div>
           <ChevronDown size={15} className="muted-icon" />
         </div>
@@ -281,14 +194,14 @@ function App() {
         <div className="sidebar-bottom">
           <div className="sidebar-tip">
             <div className="tip-icon"><Sparkles size={16} /></div>
-            <strong>Thoughtful reviews, faster.</strong>
-            <p>Static analysis first. AI explanations when you need them.</p>
+            <strong>Focused browser checks.</strong>
+            <p>No account or backend required. Source code is never executed.</p>
           </div>
           <div className="sidebar-profile">
             <div className="profile-avatar">D</div>
             <div className="workspace-copy">
               <strong>Developer</strong>
-              <span>Local session</span>
+              <span>Browser session</span>
             </div>
             <ChevronDown size={15} className="muted-icon" />
           </div>
@@ -301,8 +214,8 @@ function App() {
             <span>Workspace</span><span className="crumb-slash">/</span><strong>{page}</strong>
           </div>
           <div className="topbar-actions">
-            <a className="docs-link" href={`${API_URL}/docs`} target="_blank" rel="noreferrer">
-              <BookOpen size={15} /> API docs <ExternalLink size={12} />
+            <a className="docs-link" href="https://github.com/abdallaa23-0/ai-code-reviewer" target="_blank" rel="noreferrer">
+              <BookOpen size={15} /> Source code <ExternalLink size={12} />
             </a>
             <span className="topbar-divider" />
             <div className="top-avatar">D</div>
@@ -339,7 +252,7 @@ function App() {
               <div className="scan-icon"><Github size={19} /></div>
               <div>
                 <h2>Start with a GitHub repository</h2>
-                <p>Public repositories only · Python files analyzed with AST, Ruff &amp; Bandit</p>
+                <p>Public repositories only · browser checks for credential assignments and eval()</p>
               </div>
             </div>
             <form className="scan-form" onSubmit={analyzeRepository}>
@@ -374,6 +287,13 @@ function App() {
                 )}
               </button>
             </form>
+            <div className="warning-banner" role="note">
+              <Info size={15} />
+              <span>
+                GitHub Pages runs two lightweight pattern checks only. AST, Ruff, Bandit, syntax analysis,
+                and AI explanations require the separate backend.
+              </span>
+            </div>
             {error && (
               <div className="error-banner" role="alert">
                 <CircleAlert size={16} /> <span>{error}</span>
@@ -386,7 +306,7 @@ function App() {
               <div className="loading-orbit"><LoaderCircle className="spin" size={24} /></div>
               <div>
                 <strong>Reviewing source files</strong>
-                <p>Fetching repository metadata and running static analysis. This can take a moment.</p>
+                <p>Fetching public source files from GitHub and checking them in your browser.</p>
               </div>
             </div>
           )}
@@ -447,7 +367,7 @@ function App() {
                   </div>
                   <div className={`quality-note ${analysis.summary.critical + analysis.summary.high === 0 ? "quality-good" : "quality-review"}`}>
                     {analysis.summary.critical + analysis.summary.high === 0
-                      ? <><ShieldCheck size={16} /><span><strong>Looking good.</strong> No critical or high-severity issues were found.</span></>
+                      ? <><ShieldCheck size={16} /><span><strong>No high-priority patterns matched.</strong> This is not a full static-analysis result.</span></>
                       : <><TriangleAlert size={16} /><span><strong>Needs attention.</strong> Review the high-priority findings before shipping.</span></>}
                   </div>
                 </div>
@@ -490,7 +410,6 @@ function App() {
                 <FindingsList
                   analysis={analysis}
                   explanations={explanations}
-                  explainingFinding={explainingFinding}
                   expandedFinding={expandedFinding}
                   filteredFindings={page === "Findings" ? filteredFindings : filteredFindings.slice(0, 4)}
                   onExplain={explainFinding}
@@ -515,11 +434,11 @@ function App() {
                   <span className="live-tag"><span /> READY TO REVIEW</span>
                 </div>
                 <h2>Know what your code is telling you.</h2>
-                <p>Run a focused review against real source code. Every finding is backed by a static analyzer—AI is used only to explain results.</p>
+                <p>Run two transparent pattern checks against real Python source. These browser checks are a lightweight demo, not a replacement for full static-analysis tools.</p>
                 <div className="tool-pills">
-                  <span><Code2 size={14} /> Python AST</span>
-                  <span><Terminal size={14} /> Ruff</span>
-                  <span><Shield size={14} /> Bandit</span>
+                  <span><LockKeyhole size={14} /> Credential patterns</span>
+                  <span><Code2 size={14} /> eval() calls</span>
+                  <span><ShieldCheck size={14} /> No code execution</span>
                 </div>
               </section>
               <section className="recent-card">
@@ -560,7 +479,7 @@ function App() {
           )}
 
           <footer className="page-footer">
-            <span><span className="footer-status" /> All analysis runs locally, no code is executed.</span>
+            <span><span className="footer-status" /> Source is fetched from GitHub; checks run in your browser.</span>
             <span>Built for careful code review <span className="footer-heart">♥</span></span>
           </footer>
         </div>
@@ -598,7 +517,6 @@ function FindingsList({
   analysis,
   filteredFindings,
   explanations,
-  explainingFinding,
   expandedFinding,
   onExplain,
   onSeverityChange,
@@ -613,7 +531,6 @@ function FindingsList({
   analysis: AnalysisResult;
   filteredFindings: Finding[];
   explanations: Record<string, Explanation>;
-  explainingFinding: string | null;
   expandedFinding: string | null;
   onExplain: (finding: Finding, key: string) => void;
   onSeverityChange: (value: string) => void;
@@ -660,7 +577,7 @@ function FindingsList({
         <div className="findings-empty">
           {analysis.findings.length
             ? <><Search size={19} /><strong>No findings match these filters</strong><span>Try changing the search or filters.</span></>
-            : <><ShieldCheck size={22} /><strong>No issues detected</strong><span>Static analysis did not find any issues in the supported source files.</span></>}
+            : <><ShieldCheck size={22} /><strong>No patterns matched</strong><span>The browser checks found no credential assignments or eval() calls in the Python files scanned.</span></>}
         </div>
       ) : (
         <div className="finding-list">
@@ -691,17 +608,14 @@ function FindingsList({
                     )}
                     {isExpanded && (
                       <div className="ai-explanation">
-                        {explainingFinding === key ? (
-                          <div className="explanation-loading"><LoaderCircle className="spin" size={15} /> Preparing explanation...</div>
-                        ) : explanation ? (
+                        {explanation ? (
                           <>
                             <div className="explanation-header">
                               <Sparkles size={15} />
-                              <strong>{explanation.available ? "AI explanation" : "Static explanation"}</strong>
-                              {!explanation.available && <span>AI unavailable</span>}
+                              <strong>Browser explanation</strong>
                             </div>
                             {!explanation.available && (
-                              <p className="ai-unavailable">AI explanations are unavailable without a configured API key. Showing the analyzer-backed explanation instead.</p>
+                              <p className="ai-unavailable">This explanation is rule-based. No AI service is connected to GitHub Pages.</p>
                             )}
                             <p>{explanation.explanation}</p>
                             <p><strong>Potential impact:</strong> {explanation.impact}</p>

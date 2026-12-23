@@ -1,54 +1,72 @@
 # AI Code Reviewer
 
-An evidence-based code review dashboard for public GitHub repositories. It combines deterministic Python static analysis with optional AI explanations so developers can understand actionable code-quality and security findings without executing repository code.
+An evidence-based code review project for public GitHub repositories. The public GitHub Pages site is a lightweight, browser-only scanner; the separate FastAPI backend provides the full Python AST, Ruff, Bandit, and optional AI workflow.
 
-## The problem
-
-Security and quality issues can be difficult to spot during a quick review, and tool output is often hard to interpret. AI Code Reviewer gathers established static-analysis results in one place, points to the exact file and line, and can explain a finding in plain language. The analyzers establish what was detected; the optional language model only explains those results.
+The public website does not require visitors to sign in. It reads public repository data from GitHub and never executes source code.
 
 ## Features
 
-- Analyze Python source submitted directly or retrieved from a public GitHub repository.
-- Review multiple Python files with Python AST checks, Ruff, and Bandit.
-- Detect invalid Python syntax, hardcoded password/secret assignments, and dangerous `eval()` calls.
-- Standardize findings with severity, file path, line number, analyzer, description, and a suggested fix.
-- Deduplicate overlapping findings from different analyzers.
-- Identify common source languages; Python is the currently supported analysis language.
-- Browse and filter findings by severity, analyzer, and search text.
-- Request a plain-language explanation and possible correction for an existing finding.
-- Work without an LLM key: the application shows analyzer-backed static guidance and labels AI explanations as unavailable.
-- Bound repository files and source sizes; never execute submitted code.
+### GitHub Pages website
+
+- Accepts public GitHub repository URLs and displays repository metadata and detected languages.
+- Fetches a bounded number of Python files directly from the GitHub API.
+- Checks for possible hardcoded credentials and `eval()` call patterns in the browser.
+- Displays file paths, line numbers, code snippets, suggested fixes, and rule-based explanations.
+- Includes severity/analyzer filters, search, recent scans, and summary cards.
+- Needs no backend, account, API key, or sign-in.
+
+The Pages scanner is intentionally limited: it uses simple pattern checks, not a Python parser. It does **not** check syntax or run Python AST, Ruff, Bandit, or AI. It can miss issues and its matches need human review. GitHub's anonymous API rate limits apply.
+
+### FastAPI backend
+
+- `GET /` health/home endpoint.
+- `POST /analyze` analyzes submitted Python source.
+- `POST /analyze/repository` retrieves and analyzes a public repository.
+- `POST /explain` optionally explains an existing finding with an LLM.
+- Python AST, Ruff, and Bandit findings use a consistent schema and are deduplicated.
+- Source code is never executed; repository file count and source sizes are bounded.
+- AI is optional. Without an OpenAI key, the backend uses static explanations.
 
 ## Architecture
 
 ```text
-React + TypeScript + Vite + Tailwind
-                 |
-                 | JSON over HTTP
-                 v
-        FastAPI application
-        ├── Pydantic request validation
-        ├── GitHub API client (repository metadata, tree, selected blobs)
-        ├── Python AST checks
-        ├── Ruff and Bandit subprocess analyzers
-        └── Optional OpenAI explanation endpoint
+Public site (GitHub Pages)
+React + TypeScript + Vite
+        |
+        | Browser requests for public metadata/source
+        v
+GitHub REST API
+        |
+        v
+Bounded browser pattern checks
+  - possible hardcoded credentials
+  - possible eval() calls
+
+Local/full-analysis API (separate service)
+FastAPI
+  - Python AST checks
+  - Ruff and Bandit
+  - optional OpenAI explanations
 ```
 
-The frontend is responsible for submitting a repository URL, showing analysis summaries, and filtering findings. The backend validates input, fetches only eligible source files from fixed GitHub API endpoints, runs static analyzers in bounded subprocesses, and returns structured JSON. Findings are not persisted by the backend. AI explanation requests are made only when a user asks to explain a finding; source context is sent to the configured model for that request.
+GitHub Pages only hosts static files; it cannot run FastAPI. The frontend deployed there is a standalone browser scanner. The backend remains available for local use or separate hosting, but the public Pages site does not send source code to it.
 
-Repository analysis currently inspects `.py` files only. Other supported source extensions are identified and displayed but are not analyzed. The backend does not clone repositories, download archives, or fetch images, binaries, dependencies, or generated files.
+## GitHub Pages deployment
 
-### Safety and service limits
+The repository includes a GitHub Actions workflow at `.github/workflows/deploy-pages.yml`. It builds the frontend with the correct `/ai-code-reviewer/` path and deploys it to Pages on pushes to `main`.
 
-- Python code submitted to `/analyze` is limited to 100 KB per file, 40 files, and 2 MB total.
-- Repository analysis considers at most 10,000 tree entries and 40 Python files, with 200 KB per file and 2 MB of source content total.
-- Generated/dependency folders such as `node_modules`, `vendor`, `dist`, and `site-packages` are skipped.
-- Ruff and Bandit run with subprocess timeouts. Source is written to a temporary file only for static analysis and is never executed.
-- GitHub URLs must use `https://github.com/{owner}/{repo}`. A `GITHUB_TOKEN` is optional and can improve the unauthenticated API rate limit.
+1. In the GitHub repository, open **Settings → Pages**.
+2. Under **Build and deployment**, choose **GitHub Actions** as the source.
+3. Push a change to `main` (or manually run **Deploy frontend to GitHub Pages** from the **Actions** tab).
+4. Once the workflow succeeds, the public site is available at:
+
+   **https://abdallaa23-0.github.io/ai-code-reviewer/**
+
+Visitors can open the site without a GitHub account. The repository owner needs access to repository settings to enable Pages the first time.
 
 ## Screenshots
 
-Add current screenshots here when publishing the project:
+Add current screenshots here after deployment:
 
 ![Dashboard screenshot placeholder](docs/screenshots/dashboard.png)
 
@@ -56,28 +74,9 @@ Add current screenshots here when publishing the project:
 
 ## Run locally
 
-### Requirements
+### Browser scanner
 
-- Python 3.10 or newer
-- Node.js 20 or newer and npm
-- Optional: a GitHub personal access token and an OpenAI API key
-
-### Backend (Windows PowerShell)
-
-```powershell
-cd backend
-py -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-python -m uvicorn app.main:app --reload
-```
-
-The backend runs at `http://localhost:8000`; interactive API documentation is at `http://localhost:8000/docs`. From the `backend` directory, the compatibility command `python -m uvicorn main:app --reload` is also supported.
-
-### Frontend
-
-In another terminal:
+Requirements: Node.js 20+ and npm.
 
 ```powershell
 cd frontend
@@ -85,31 +84,43 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:5173`. Set `VITE_API_URL` before starting/building if the backend is hosted somewhere other than `http://localhost:8000`. Vite reads this variable at build time.
+Open the Vite URL shown in the terminal (normally `http://localhost:5173`). The browser scanner works without starting the backend.
 
-### Environment variables
+### Full-analysis backend
 
-Copy `.env.example` to `.env` at the repository root and set only the values you need:
+Requirements: Python 3.10+.
+
+```powershell
+cd backend
+py -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload
+```
+
+The API runs at `http://localhost:8000`; interactive documentation is at `http://localhost:8000/docs`. On PowerShell, invoking the virtual environment's `python.exe` directly avoids needing to activate it or change the execution policy.
+
+## Environment variables
+
+Copy `.env.example` to `.env` for backend configuration. Do not commit real keys.
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
-| `GITHUB_TOKEN` | No | Optional token used for public GitHub API requests and higher rate limits. |
-| `OPENAI_API_KEY` | No | Enables on-demand AI explanations. Never expose this in frontend code. |
+| `GITHUB_TOKEN` | No | Optional token for higher GitHub API limits when using the backend. |
+| `OPENAI_API_KEY` | No | Enables on-demand backend AI explanations. Never put this in frontend code or a GitHub Pages secret exposed to a build. |
 | `OPENAI_MODEL` | No | OpenAI chat-completions model; defaults to `gpt-4o-mini`. |
-| `FRONTEND_ORIGINS` | No | Comma-separated browser origins accepted by the API. |
-| `VITE_API_URL` | No | Backend base URL compiled into the frontend. |
+| `FRONTEND_ORIGINS` | No | Comma-separated browser origins allowed to call the backend. |
 
-Without `OPENAI_API_KEY`, static analysis still works and the explanation panel clearly indicates that AI is unavailable.
+The GitHub Pages scanner does not use a GitHub token or an OpenAI key. Do not add a private token to the frontend: built frontend code is public.
 
 ## Example usage
 
-Analyze a repository from the dashboard by entering a public URL such as:
+Paste a public repository URL into the website, for example:
 
 ```text
 https://github.com/psf/requests
 ```
 
-Or call the backend directly:
+Call the full-analysis backend directly:
 
 ```powershell
 curl.exe -X POST http://localhost:8000/analyze/repository `
@@ -117,61 +128,47 @@ curl.exe -X POST http://localhost:8000/analyze/repository `
   -d '{"repository_url":"https://github.com/psf/requests"}'
 ```
 
-Analyze inline Python while preserving the original endpoint:
+Analyze inline Python with the compatibility endpoint:
 
 ```powershell
 curl.exe -X POST http://localhost:8000/analyze `
   -H "Content-Type: application/json" `
-  -d '{"code":"password = \"do-not-store-this\"\neval(user_input)"}'
+  -d '{"code":"password = \"replace-me\"\neval(user_input)"}'
 ```
 
-For local PowerShell runs, set optional backend secrets in the same terminal before starting Uvicorn:
+## Safety limits
 
-```powershell
-$env:GITHUB_TOKEN = "your-github-token"
-$env:OPENAI_API_KEY = "your-openai-api-key"
-```
-
-The repository endpoint returns metadata, detected languages, analyzed paths, warnings, findings, and severity totals. Each finding includes `file_path`, `title`, `description`, `severity`, `line_number`, `tool`, and `suggested_fix` (when available).
+- The Pages scanner considers up to 10,000 repository tree entries, 20 Python files, 100 KB per file, and 1 MB of source in total.
+- The backend applies its own limits: up to 40 Python files, 200 KB per file, and 2 MB of source in total.
+- Both skip common generated/dependency directories. No submitted or retrieved code is executed.
+- Browser findings are heuristic pattern matches, not proof of a vulnerability.
 
 ## Tests
 
-From the repository root on Windows:
+Run backend tests and linting from the `backend` directory:
 
 ```powershell
-cd backend
-python -m pip install -r requirements.txt
-python -m pytest -q
-python -m ruff check app tests main.py
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe -m ruff check app tests main.py
 ```
 
-The GitHub API tests use mocked responses and do not require a GitHub token or network access.
+The GitHub API tests use mocked responses and do not require a GitHub token or network access. The Pages workflow runs the TypeScript/Vite production build before deployment.
 
 ## Docker
 
-Docker and Docker Compose can start both services from the repository root:
+From the repository root:
 
 ```powershell
 Copy-Item .env.example .env
 docker compose up --build
 ```
 
-Open the frontend at `http://localhost:3000` and the API docs at `http://localhost:8000/docs`. Add API keys to the local `.env` file only; it is ignored by Git.
-
-## Deploy publicly with Vercel and Railway
-
-The app has a static Vite frontend and a FastAPI backend. Visitors can use the deployed site without signing in; the provider accounts below are only needed by the owner to deploy it.
-
-1. **Deploy the API on Railway.** Create a project from this GitHub repository and set the service root directory to `backend`. Railway will build the included Dockerfile. Generate a public domain for the service and set `FRONTEND_ORIGINS` to `*` in the service variables.
-2. **Deploy the frontend on Vercel.** Import the same repository and set the project root directory to `frontend`. The included `vercel.json` configures the Vite build. Set the build environment variable `VITE_API_URL` to the Railway public API URL, for example `https://your-api.up.railway.app` (no trailing slash), then deploy.
-3. Open the public Vercel URL and test a repository scan. The Railway API must be running for analysis to work.
-
-The public API has no user authentication, so leave `OPENAI_API_KEY` unset; otherwise visitors could use the explanation endpoint against your paid API quota. Without an OpenAI key, explanations use static fallback guidance. Add authentication and request limits before enabling a paid AI key. `FRONTEND_ORIGINS=*` permits browser requests from any website; CORS is not access control.
+The browser scanner is available at `http://localhost:3000`; the backend API docs are at `http://localhost:8000/docs`. The scanner uses GitHub directly and remains functional even if the backend is stopped.
 
 ## Future improvements
 
-- Add static analyzers for additional languages after defining their supported findings and security limits.
-- Add background jobs and progress updates for larger repositories.
-- Persist opt-in analysis history with a database and retention controls.
-- Add analyzer configuration, SARIF export, and pull-request integration.
-- Add frontend component tests and end-to-end browser tests.
+- Add a separately hosted, rate-limited backend for full analyzer coverage on the public site.
+- Add browser-side parsing or additional analyzers with clear accuracy and resource limits.
+- Add frontend tests and end-to-end browser tests.
+- Add SARIF export and pull-request integration.
