@@ -304,7 +304,8 @@ function analyzePythonSource(path: string, source: string): Finding[] {
   const lines = source.split(/\r?\n/);
   const maskedLines = maskStringsAndComments(source).split(/\r?\n/);
   const findings: Finding[] = [];
-  const credentialName = /(?:password|passwd|secret|token|api[_-]?key|access[_-]?token)/i;
+  const credentialName =
+    /(?:^|[_-])(?:password|passwd|passphrase|secret|api[_-]?key|(?:(?:access|auth|refresh|client|bearer)[_-]?)?token)(?:$|[_-](?:value|secret|key)$)/i;
   const placeholderValue = /^(?:change[_ -]?me|your[_ -].*|example|dummy|placeholder|redacted|<.*>)$/i;
 
   lines.forEach((line, index) => {
