@@ -2,7 +2,7 @@ import type { AnalysisResult, Explanation, Finding } from "./types";
 
 const GITHUB_API = "https://api.github.com";
 const MAX_TREE_ENTRIES = 10_000;
-const MAX_PYTHON_FILES = 20;
+const MAX_PYTHON_FILES = 10;
 const MAX_FILE_BYTES = 100_000;
 const MAX_SOURCE_BYTES = 1_000_000;
 const MAX_CONCURRENT_REQUESTS = 4;
@@ -162,7 +162,9 @@ async function githubGet<T>(endpoint: string): Promise<T> {
       throw new Error("GitHub did not respond in time. Please try again.");
     }
     if (error instanceof TypeError) {
-      throw new Error("Could not reach GitHub. Check your connection and try again.");
+      throw new Error(
+        "Could not reach GitHub. Check your connection; its anonymous API limits can also temporarily block browser requests.",
+      );
     }
     throw error;
   } finally {

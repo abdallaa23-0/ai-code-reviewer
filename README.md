@@ -138,7 +138,7 @@ curl.exe -X POST http://localhost:8000/analyze `
 
 ## Safety limits
 
-- The Pages scanner considers up to 10,000 repository tree entries, 20 Python files, 100 KB per file, and 1 MB of source in total.
+- The Pages scanner considers up to 10,000 repository tree entries, 10 Python files, 100 KB per file, and 1 MB of source in total.
 - The backend applies its own limits: up to 40 Python files, 200 KB per file, and 2 MB of source in total.
 - Both skip common generated/dependency directories. No submitted or retrieved code is executed.
 - Browser findings are heuristic pattern matches, not proof of a vulnerability.
