@@ -70,13 +70,7 @@ interface GitHubTreeEntry {
   path?: unknown;
   type?: unknown;
   mode?: unknown;
-  sha?: unknown;
   size?: unknown;
-}
-
-interface GitHubBlob {
-  encoding?: unknown;
-  content?: unknown;
 }
 
 interface RepositoryIdentity {
@@ -87,10 +81,6 @@ interface RepositoryIdentity {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : "An unexpected error occurred.";
 }
 
 function parseRepositoryUrl(value: string): RepositoryIdentity {
@@ -163,7 +153,7 @@ async function githubGet<T>(endpoint: string): Promise<T> {
     }
     if (error instanceof TypeError) {
       throw new Error(
-        "Could not reach GitHub. Check your connection; its anonymous API limits can also temporarily block browser requests.",
+        "Could not connect to GitHub. Check your connection. If its anonymous API limit is exhausted, wait for the reset and try again.",
       );
     }
     throw error;
@@ -195,6 +185,116 @@ async function githubGet<T>(endpoint: string): Promise<T> {
     return JSON.parse(body) as T;
   } catch {
     throw new Error("GitHub returned an unreadable response.");
+  }
+}
+
+async function checkGitHubApiQuota(): Promise<void> {
+  const payload = await githubGet<unknown>("/rate_limit");
+  const resources = isRecord(payload) ? payload.resources : null;
+  const core = isRecord(resources) ? resources.core : null;
+  if (
+    !isRecord(core) ||
+    typeof core.remaining !== "number" ||
+    typeof core.reset !== "number"
+  ) {
+    throw new Error("GitHub returned invalid API rate-limit information.");
+  }
+
+  if (core.remaining < 2) {
+    const resetAt = new Date(core.reset * 1000);
+    const resetTime = Number.isNaN(resetAt.getTime())
+      ? "later"
+      : resetAt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    throw new Error(
+      `There aren't enough anonymous GitHub API requests left to scan. The limit resets around ${resetTime}; wait until then and try again.`,
+    );
+  }
+}
+
+async function githubRawGet(
+  owner: string,
+  repository: string,
+  branch: string,
+  path: string,
+): Promise<string> {
+  const rawPath = [owner, repository, ...branch.split("/"), ...path.split("/")]
+    .map(encodeURIComponent)
+    .join("/");
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  let response: Response;
+  try {
+    response = await fetch(`https://raw.githubusercontent.com/${rawPath}`, {
+      signal: controller.signal,
+    });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") {
+      window.clearTimeout(timeout);
+      throw new Error("GitHub did not respond in time while fetching source.");
+    }
+    if (error instanceof TypeError) {
+      window.clearTimeout(timeout);
+      throw new Error("Could not fetch source from GitHub. Check your connection and try again.");
+    }
+    window.clearTimeout(timeout);
+    throw error;
+  }
+
+  try {
+    if (response.status === 404) {
+      throw new Error(`Could not retrieve ${path} from the repository's default branch.`);
+    }
+    if (response.status === 429 || response.status >= 500) {
+      throw new Error("GitHub's source service is temporarily unavailable. Please try again.");
+    }
+    if (!response.ok) {
+      throw new Error(`GitHub source request failed with status ${response.status}.`);
+    }
+
+    const reader = response.body?.getReader();
+    if (!reader) {
+      const source = await response.text();
+      if (new TextEncoder().encode(source).length > MAX_FILE_BYTES) {
+        throw new Error(`Skipped ${path}: file is larger than the 100 KB per-file limit.`);
+      }
+      return source;
+    }
+
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    let source = "";
+    let downloadedBytes = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        try {
+          source += decoder.decode();
+        } catch {
+          throw new Error(`Skipped ${path}: source is not valid UTF-8 text.`);
+        }
+        return source;
+      }
+      downloadedBytes += value.byteLength;
+      if (downloadedBytes > MAX_FILE_BYTES) {
+        await reader.cancel();
+        throw new Error(`Skipped ${path}: file is larger than the 100 KB per-file limit.`);
+      }
+      try {
+        source += decoder.decode(value, { stream: true });
+      } catch {
+        await reader.cancel();
+        throw new Error(`Skipped ${path}: source is not valid UTF-8 text.`);
+      }
+    }
+  } catch (error) {
+    if (controller.signal.aborted) {
+      throw new Error("GitHub did not respond in time while fetching source.");
+    }
+    if (error instanceof TypeError) {
+      throw new Error("Could not read source from GitHub. Check your connection and try again.");
+    }
+    throw error;
+  } finally {
+    window.clearTimeout(timeout);
   }
 }
 
@@ -375,24 +475,6 @@ function summarizeFindings(findings: Finding[]): AnalysisResult["summary"] {
   };
 }
 
-function decodeBlob(payload: GitHubBlob): string {
-  if (payload.encoding !== "base64" || typeof payload.content !== "string") {
-    throw new Error("GitHub did not provide decodable source content.");
-  }
-  const binary = atob(payload.content.replace(/\s/g, ""));
-  const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
-  return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-}
-
-function addLanguages(target: Set<string>, values: unknown): void {
-  if (!isRecord(values)) return;
-  for (const name of Object.keys(values)) {
-    const normalized = name.toLowerCase();
-    const language = GITHUB_LANGUAGE_NAMES[normalized];
-    if (language) target.add(language);
-  }
-}
-
 export async function analyzePublicRepository(value: string): Promise<AnalysisResult> {
   const identity = parseRepositoryUrl(value);
   const owner = encodeURIComponent(identity.owner);
@@ -400,9 +482,10 @@ export async function analyzePublicRepository(value: string): Promise<AnalysisRe
   const basePath = `/repos/${owner}/${repository}`;
   const warnings = [
     "GitHub Pages mode runs only two browser-side pattern checks: possible hardcoded credentials and eval() calls. It does not run Python AST, Ruff, Bandit, syntax checks, or AI explanations.",
-    "Source is fetched from GitHub and inspected in your browser. The scan uses GitHub's anonymous API and may be limited by its rate limits.",
+    "Repository metadata and file listings use GitHub's anonymous API; bounded source files are fetched from GitHub's raw-content service. The API's shared anonymous limit still applies.",
   ];
 
+  await checkGitHubApiQuota();
   const metadata = await githubGet<GitHubRepository>(basePath);
   if (!isRecord(metadata)) {
     throw new Error("GitHub returned invalid repository metadata.");
@@ -444,14 +527,9 @@ export async function analyzePublicRepository(value: string): Promise<AnalysisRe
   }
 
   const encodedBranch = encodeURIComponent(branch);
-  const [languagePayload, treePayload] = await Promise.all([
-    githubGet<unknown>(`${basePath}/languages`).catch((error: unknown) => {
-      warnings.push(`Could not retrieve full language metadata: ${errorMessage(error)}`);
-      return null;
-    }),
-    githubGet<GitHubTree>(`${basePath}/git/trees/${encodedBranch}?recursive=1`),
-  ]);
-  addLanguages(languages, languagePayload);
+  const treePayload = await githubGet<GitHubTree>(
+    `${basePath}/git/trees/${encodedBranch}?recursive=1`,
+  );
 
   if (!isRecord(treePayload) || !Array.isArray(treePayload.tree)) {
     throw new Error("GitHub returned invalid repository tree data.");
@@ -465,7 +543,7 @@ export async function analyzePublicRepository(value: string): Promise<AnalysisRe
     warnings.push("GitHub truncated the repository tree; only returned files were considered.");
   }
 
-  const pythonEntries: Array<{ path: string; sha: string; size: number }> = [];
+  const pythonEntries: Array<{ path: string; size: number }> = [];
   for (const rawEntry of treePayload.tree) {
     if (!isRecord(rawEntry)) continue;
     const entry = rawEntry as GitHubTreeEntry;
@@ -481,11 +559,11 @@ export async function analyzePublicRepository(value: string): Promise<AnalysisRe
     const language = sourceLanguage(entry.path);
     if (language) languages.add(language);
     if (language !== "Python") continue;
-    if (typeof entry.sha !== "string" || typeof entry.size !== "number" || entry.size < 0) {
+    if (typeof entry.size !== "number" || entry.size < 0) {
       warnings.push(`Skipped ${entry.path}: GitHub did not provide valid file metadata.`);
       continue;
     }
-    pythonEntries.push({ path: entry.path, sha: entry.sha, size: entry.size });
+    pythonEntries.push({ path: entry.path, size: entry.size });
   }
 
   if (pythonEntries.length > MAX_PYTHON_FILES) {
@@ -516,20 +594,17 @@ export async function analyzePublicRepository(value: string): Promise<AnalysisRe
     const batch = selectedFiles.slice(offset, offset + MAX_CONCURRENT_REQUESTS);
     const results = await Promise.all(
       batch.map(async (entry) => {
-        const payload = await githubGet<GitHubBlob>(`${basePath}/git/blobs/${entry.sha}`);
-        try {
-          return { entry, source: decodeBlob(payload), warning: null };
-        } catch (error) {
-          return { entry, source: null, warning: errorMessage(error) };
-        }
+        const source = await githubRawGet(
+          identity.owner,
+          identity.repository,
+          branch,
+          entry.path,
+        );
+        return { entry, source };
       }),
     );
 
     for (const result of results) {
-      if (result.warning || result.source === null) {
-        warnings.push(`Skipped ${result.entry.path}: ${result.warning ?? "source was unavailable."}`);
-        continue;
-      }
       const byteLength = new TextEncoder().encode(result.source).length;
       if (byteLength > MAX_FILE_BYTES) {
         warnings.push(`Skipped ${result.entry.path}: decoded file exceeds the 100 KB per-file limit.`);

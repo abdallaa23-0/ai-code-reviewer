@@ -9,13 +9,13 @@ The public website does not require visitors to sign in. It reads public reposit
 ### GitHub Pages website
 
 - Accepts public GitHub repository URLs and displays repository metadata and detected languages.
-- Fetches a bounded number of Python files directly from the GitHub API.
+- Fetches repository metadata and file listings from the GitHub API, then downloads a bounded number of Python files from GitHub's raw-content host to conserve anonymous API requests.
 - Checks for possible hardcoded credentials and `eval()` call patterns in the browser.
 - Displays file paths, line numbers, code snippets, suggested fixes, and rule-based explanations.
 - Includes severity/analyzer filters, search, recent scans, and summary cards.
 - Needs no backend, account, API key, or sign-in.
 
-The Pages scanner is intentionally limited: it uses simple pattern checks, not a Python parser. It does **not** check syntax or run Python AST, Ruff, Bandit, or AI. It can miss issues and its matches need human review. GitHub's anonymous API rate limits apply.
+The Pages scanner is intentionally limited: it uses simple pattern checks, not a Python parser. It does **not** check syntax or run Python AST, Ruff, Bandit, or AI. It can miss issues and its matches need human review. GitHub's shared anonymous API rate limits still apply, but the scanner checks remaining quota before starting.
 
 ### FastAPI backend
 
@@ -33,14 +33,14 @@ The Pages scanner is intentionally limited: it uses simple pattern checks, not a
 Public site (GitHub Pages)
 React + TypeScript + Vite
         |
-        | Browser requests for public metadata/source
-        v
-GitHub REST API
+        +--> GitHub REST API (quota, metadata, file tree)
         |
-        v
-Bounded browser pattern checks
-  - possible hardcoded credentials
-  - possible eval() calls
+        +--> raw.githubusercontent.com (bounded source files)
+                    |
+                    v
+            Bounded browser pattern checks
+              - possible hardcoded credentials
+              - possible eval() calls
 
 Local/full-analysis API (separate service)
 FastAPI
