@@ -53,7 +53,7 @@ GitHub Pages only hosts static files; it cannot run FastAPI. The frontend deploy
 
 ## GitHub Pages deployment
 
-The repository includes a GitHub Actions workflow at `.github/workflows/deploy-pages.yml`. It builds the frontend with the correct `/ai-code-reviewer/` path and deploys it to Pages on pushes to `main`.
+The repository includes a GitHub Actions workflow at `.github/workflows/deploy-pages.yml`. It builds the frontend with the correct `/ai-code-reviewer/` path, requests Pages enablement, and deploys on pushes to `main`. If GitHub blocks automatic enablement, select **GitHub Actions** under **Settings → Pages → Build and deployment**, then rerun the workflow.
 
 1. In the GitHub repository, open **Settings → Pages**.
 2. Under **Build and deployment**, choose **GitHub Actions** as the source.

@@ -29,6 +29,8 @@ jobs:
           node-version: 22
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
+        with:
+          enablement: true
       - name: Install frontend dependencies
         working-directory: frontend
         run: npm install
