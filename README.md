@@ -158,10 +158,21 @@ docker compose up --build
 
 Open the frontend at `http://localhost:3000` and the API docs at `http://localhost:8000/docs`. Add API keys to the local `.env` file only; it is ignored by Git.
 
+## Deploy publicly on Render
+
+The root `render.yaml` defines a public FastAPI web service and a static React site. To deploy:
+
+1. Sign in to [Render](https://dashboard.render.com/).
+2. Choose **New > Blueprint**, connect `abdallaa23-0/ai-code-reviewer`, and select the `main` branch.
+3. Review the two services in `render.yaml` and deploy the Blueprint.
+4. Open the `ai-code-reviewer-web` service URL from the Render dashboard when both services finish deploying.
+
+The frontend gets the backend's public Render URL at build time. The backend accepts browser requests from any origin because this is a public, unauthenticated demo API; CORS is not an access-control mechanism. No GitHub or OpenAI token is configured by default. Without an OpenAI key, explanations use the static fallback. Do not add a personal OpenAI key to this public API until authentication and request limits are in place, because visitors could otherwise consume your API quota. Render's free web service may sleep when idle, so the first request can take longer.
+
 ## Future improvements
 
 - Add static analyzers for additional languages after defining their supported findings and security limits.
 - Add background jobs and progress updates for larger repositories.
 - Persist opt-in analysis history with a database and retention controls.
 - Add analyzer configuration, SARIF export, and pull-request integration.
-- Add frontend component tests and end-to-end browser tests.
+- Add frontend component tests, API authentication/rate limits, and end-to-end browser tests.
