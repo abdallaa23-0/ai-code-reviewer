@@ -158,16 +158,15 @@ docker compose up --build
 
 Open the frontend at `http://localhost:3000` and the API docs at `http://localhost:8000/docs`. Add API keys to the local `.env` file only; it is ignored by Git.
 
-## Deploy publicly on Render
+## Deploy publicly with Vercel and Railway
 
-The root `render.yaml` defines a public FastAPI web service and a static React site. To deploy:
+The app has a static Vite frontend and a FastAPI backend. Visitors can use the deployed site without signing in; the provider accounts below are only needed by the owner to deploy it.
 
-1. Sign in to [Render](https://dashboard.render.com/).
-2. Choose **New > Blueprint**, connect `abdallaa23-0/ai-code-reviewer`, and select the `main` branch.
-3. Review the two services in `render.yaml` and deploy the Blueprint.
-4. Open the `ai-code-reviewer-web` service URL from the Render dashboard when both services finish deploying.
+1. **Deploy the API on Railway.** Create a project from this GitHub repository and set the service root directory to `backend`. Railway will build the included Dockerfile. Generate a public domain for the service and set `FRONTEND_ORIGINS` to `*` in the service variables.
+2. **Deploy the frontend on Vercel.** Import the same repository and set the project root directory to `frontend`. The included `vercel.json` configures the Vite build. Set the build environment variable `VITE_API_URL` to the Railway public API URL, for example `https://your-api.up.railway.app` (no trailing slash), then deploy.
+3. Open the public Vercel URL and test a repository scan. The Railway API must be running for analysis to work.
 
-The frontend gets the backend's public Render URL at build time. The backend accepts browser requests from any origin because this is a public, unauthenticated demo API; CORS is not an access-control mechanism. No GitHub or OpenAI token is configured by default. Without an OpenAI key, explanations use the static fallback. Do not add a personal OpenAI key to this public API until authentication and request limits are in place, because visitors could otherwise consume your API quota. Render's free web service may sleep when idle, so the first request can take longer.
+The public API has no user authentication, so leave `OPENAI_API_KEY` unset; otherwise visitors could use the explanation endpoint against your paid API quota. Without an OpenAI key, explanations use static fallback guidance. Add authentication and request limits before enabling a paid AI key. `FRONTEND_ORIGINS=*` permits browser requests from any website; CORS is not access control.
 
 ## Future improvements
 
@@ -175,4 +174,4 @@ The frontend gets the backend's public Render URL at build time. The backend acc
 - Add background jobs and progress updates for larger repositories.
 - Persist opt-in analysis history with a database and retention controls.
 - Add analyzer configuration, SARIF export, and pull-request integration.
-- Add frontend component tests, API authentication/rate limits, and end-to-end browser tests.
+- Add frontend component tests and end-to-end browser tests.
