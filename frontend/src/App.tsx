@@ -420,7 +420,6 @@ function App() {
                   severityFilter={severityFilter}
                   toolFilter={toolFilter}
                   showFilters={page === "Findings"}
-                  toggleExpanded={setExpandedFinding}
                 />
               </section>
             </>
@@ -526,7 +525,6 @@ function FindingsList({
   severityFilter,
   toolFilter,
   showFilters,
-  toggleExpanded,
 }: {
   analysis: AnalysisResult;
   filteredFindings: Finding[];
@@ -540,7 +538,6 @@ function FindingsList({
   severityFilter: string;
   toolFilter: string;
   showFilters: boolean;
-  toggleExpanded: (value: string | null | ((current: string | null) => string | null)) => void;
 }) {
   const analyzers = [...new Set(analysis.findings.flatMap((finding) => finding.tool.split(" + ")))];
   return (
